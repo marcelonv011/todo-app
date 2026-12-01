@@ -100,6 +100,7 @@ jobs:
 
       - name: Validar Terraform
         run: terraform validate
+
   cd:
     name: Desplegar ToDo App en Azure
     runs-on: ubuntu-latest
@@ -126,6 +127,22 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Obtener direccion publica
+        shell: bash
+        run: |
+          APP_IP=$(az vm list-ip-addresses \
+            --resource-group rg-tudoapp-projetointegrador-dev \
+            --name vm-tudoapp-projetointegrador-dev-app \
+            --query "[0].virtualMachine.network.publicIpAddresses[0].ipAddress" \
+            -o tsv)
+
+          test -n "$APP_IP"
+
+          APP_DOMAIN="${APP_IP//./-}.sslip.io"
+
+          echo "APP_DOMAIN=$APP_DOMAIN" >> "$GITHUB_ENV"
+          echo "APP_URL=https://$APP_DOMAIN" >> "$GITHUB_ENV"
+
       - name: Desplegar mediante Azure Run Command
         shell: bash
         run: |
@@ -134,7 +151,7 @@ jobs:
             --name vm-tudoapp-projetointegrador-dev-app \
             --command-id RunShellScript \
             --scripts @scripts/deploy-azure.sh \
-            --parameters "$GITHUB_SHA" \
+            --parameters "$GITHUB_SHA" "$APP_DOMAIN" \
             --query 'value[].message' \
             -o tsv)
 
@@ -149,7 +166,8 @@ jobs:
         shell: bash
         run: |
           curl --fail --show-error --silent \
-            --retry 5 --retry-delay 5 \
-            https://20-226-46-100.sslip.io/todos > /dev/null
+            --retry 10 --retry-delay 5 \
+            "$APP_URL/todos" > /dev/null
 
           echo "Aplicacion HTTPS funcionando correctamente"
+          echo "$APP_URL"

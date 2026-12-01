@@ -28,3 +28,13 @@ output "db_vm_name" {
 output "mongo_disk_id" {
   value = azurerm_managed_disk.mongo_data.id
 }
+
+output "app_domain" {
+  value       = "${replace(azurerm_public_ip.app.ip_address, ".", "-")}.sslip.io"
+  description = "Dominio HTTPS generado automaticamente"
+}
+
+output "app_https_url" {
+  value       = "https://${replace(azurerm_public_ip.app.ip_address, ".", "-")}.sslip.io"
+  description = "URL publica HTTPS de la aplicacion"
+}

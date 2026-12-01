@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
+[ -n "${BASH_VERSION:-}" ] || exec /bin/bash "$0" "$@"
 set -Eeuo pipefail
 
 TARGET_SHA="${1:-}"
+APP_DOMAIN="${2:-}"
 
 if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
   echo "ERROR: identificador de commit invalido"
+  exit 2
+fi
+
+if [[ ! "$APP_DOMAIN" =~ ^[0-9-]+\.sslip\.io$ ]]; then
+  echo "ERROR: dominio invalido"
   exit 2
 fi
 
@@ -12,6 +19,9 @@ cd /opt/todo-app
 
 PREVIOUS_SHA="$(git rev-parse HEAD)"
 LOG="/var/log/pm04-cd.log"
+
+export APP_DOMAIN
+
 : > "$LOG"
 
 rollback() {
@@ -45,7 +55,7 @@ HEALTHY=false
 
 for i in {1..18}; do
   if curl -fsS --max-time 8 \
-    https://20-226-46-100.sslip.io/todos \
+    "https://${APP_DOMAIN}/todos" \
     > /dev/null 2>&1; then
     HEALTHY=true
     break

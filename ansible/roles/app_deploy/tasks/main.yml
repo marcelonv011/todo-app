@@ -17,6 +17,15 @@
   register: app_env
   no_log: true
 
+- name: Generar configuracion del dominio HTTPS
+  ansible.builtin.copy:
+    content: "APP_DOMAIN={{ app_domain }}\n"
+    dest: /opt/todo-app/.env
+    owner: root
+    group: root
+    mode: '0644'
+  register: caddy_env
+
 - name: Verificar configuracion de Docker Compose
   ansible.builtin.command:
     cmd: docker compose -f docker-compose.azure.yaml config -q
@@ -63,16 +72,17 @@
   when: >
     app_repo.changed or
     app_env.changed or
+    caddy_env.changed or
     (backend_running.stdout | trim) == '' or
     (frontend_running.stdout | trim) == '' or
     (caddy_running.stdout | trim) == ''
 
 - name: Comprobar que la API responde correctamente
   ansible.builtin.uri:
-    url: https://20-226-46-100.sslip.io/todos
+    url: 'https://{{ app_domain }}/todos'
     status_code: 200
   register: app_health
   until: (app_health.status | default(0)) == 200
-  retries: 20
+  retries: 30
   delay: 5
   changed_when: false

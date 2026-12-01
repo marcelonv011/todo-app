@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+[ -n "${BASH_VERSION:-}" ] || exec /bin/bash "$0" "$@"
+
 set -Eeuo pipefail
 umask 077
 
@@ -28,8 +30,10 @@ docker exec -i todo-mongo sh -eu -c '
     --config "$CONF" \
     --archive \
     --gzip \
+    --nsInclude "todo-app.*" \
     --nsFrom "todo-app.*" \
     --nsTo "todo-app-restore-test.*" \
+    --drop \
     --stopOnError
 ' < "$ARCHIVE"
 

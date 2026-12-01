@@ -4,26 +4,26 @@ on:
   workflow_dispatch:
     inputs:
       confirmar:
-        description: "Escrever APLICAR para iniciar"
+        description: 'Escrever APLICAR para iniciar'
         type: string
         required: true
       demo_label:
-        description: "Etiqueta de infraestrutura para demonstrar atualizacao"
+        description: 'Etiqueta de infraestrutura para demonstrar atualizacao'
         type: choice
         options: [inicial, etapa2]
         default: inicial
       docker_tag:
-        description: "Versao do Nginx de demonstracao (nao altera ToDo App)"
+        description: 'Versao do Nginx de demonstracao (nao altera ToDo App)'
         type: choice
         options: [alpine, stable-alpine]
         default: alpine
       extra_package:
-        description: "Pacote adicional instalado pelo Ansible"
+        description: 'Pacote adicional instalado pelo Ansible'
         type: choice
         options: [jq, unzip, git]
         default: jq
       update_os:
-        description: "Atualizar pacotes do sistema operacional"
+        description: 'Atualizar pacotes do sistema operacional'
         type: boolean
         default: false
 
@@ -36,20 +36,22 @@ concurrency:
 
 jobs:
   terraform_ansible:
-    name: Terraform -> Ansible (VM existente)
+    name: Terraform -> Ansible (Provisionamento e Manutencao)
     if: github.ref == 'refs/heads/main' && inputs.confirmar == 'APLICAR'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
+
     permissions:
       contents: read
       id-token: write
+
     env:
       ARM_CLIENT_ID: ${{ secrets.AZURE_TERRAFORM_CLIENT_ID }}
       ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      ARM_USE_OIDC: "true"
-      ARM_USE_AZUREAD: "true"
-      TF_IN_AUTOMATION: "true"
+      ARM_USE_OIDC: 'true'
+      ARM_USE_AZUREAD: 'true'
+      TF_IN_AUTOMATION: 'true'
       TF_VAR_demonstration_tag: ${{ inputs.demo_label }}
       DEMO_TAG: ${{ inputs.docker_tag }}
       EXTRA_PACKAGE: ${{ inputs.extra_package }}
@@ -70,6 +72,7 @@ jobs:
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.17.2'
+          terraform_wrapper: false
 
       - name: Copiar variaveis protegidas
         shell: bash
@@ -83,42 +86,123 @@ jobs:
       - name: Inicializar backend remoto
         shell: bash
         run: |
-          terraform -chdir=terraform init -input=false -reconfigure -backend-config="resource_group_name=rg-tudoapp-projetointegrador-state" -backend-config="storage_account_name=tudoappprojetointegrador" -backend-config="container_name=tfstate" -backend-config="key=todo/dev.terraform.tfstate" -backend-config="use_oidc=true" -backend-config="use_azuread_auth=true"
+          terraform -chdir=terraform init -input=false -reconfigure \
+            -backend-config="resource_group_name=rg-tudoapp-projetointegrador-state" \
+            -backend-config="storage_account_name=tudoappprojetointegrador" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=todo/dev.terraform.tfstate" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
 
       - name: Validar configuracao
         run: terraform -chdir=terraform validate
 
       - name: Planejar infraestrutura
-        run: terraform -chdir=terraform plan -input=false -no-color -lock-timeout=5m -out=plan.bin
+        run: terraform -chdir=terraform plan -input=false -no-color -lock-timeout=5m -var="demonstration_tag=$TF_VAR_demonstration_tag" -out=plan.bin
 
-      - name: Bloquear alteracoes fora da etiqueta de demonstracao
+      - name: Validar seguranca do plano Terraform
         shell: bash
         run: |
           terraform -chdir=terraform show -json plan.bin | jq -e '
             def permitido:
               .change.actions == ["no-op"] or
+              .change.actions == ["create"] or
+              .change.actions == ["read"] or
               (.address == "azurerm_resource_group.main"
                and .change.actions == ["update"]
                and ((.change.before | del(.tags,.tags_all)) ==
                     (.change.after | del(.tags,.tags_all))));
             [.resource_changes[]? | select(permitido | not)] | length == 0
           '
-          echo "PM04_PLAN_SEGURO: apenas etiqueta de demonstracao"
+          echo "PM04_PLAN_SEGURO"
 
       - name: Aplicar infraestrutura
         run: terraform -chdir=terraform apply -input=false -no-color plan.bin
+
+      - name: Obter outputs do Terraform
+        shell: bash
+        run: |
+          APP_IP=$(terraform -chdir=terraform output -raw app_public_ip)
+          APP_DOMAIN=$(terraform -chdir=terraform output -raw app_domain)
+          APP_URL=$(terraform -chdir=terraform output -raw app_https_url)
+          DB_IP=$(terraform -chdir=terraform output -raw db_private_ip)
+          APP_VM=$(terraform -chdir=terraform output -raw app_vm_name)
+          DB_VM=$(terraform -chdir=terraform output -raw db_vm_name)
+          RESOURCE_GROUP=$(terraform -chdir=terraform output -raw resource_group_name)
+
+          echo "APP_IP=$APP_IP" >> "$GITHUB_ENV"
+          echo "APP_DOMAIN=$APP_DOMAIN" >> "$GITHUB_ENV"
+          echo "APP_URL=$APP_URL" >> "$GITHUB_ENV"
+          echo "DB_IP=$DB_IP" >> "$GITHUB_ENV"
+          echo "APP_VM=$APP_VM" >> "$GITHUB_ENV"
+          echo "DB_VM=$DB_VM" >> "$GITHUB_ENV"
+          echo "RESOURCE_GROUP=$RESOURCE_GROUP" >> "$GITHUB_ENV"
+
+          echo "IP publica: $APP_IP"
+          echo "URL HTTPS: $APP_URL"
+
+      - name: Provisionar servidores com Ansible
+        if: inputs.demo_label == 'inicial'
+        shell: bash
+        env:
+          MONGO_VARS: ${{ secrets.ANSIBLE_MONGO_VARS }}
+        run: |
+          test -n "$MONGO_VARS"
+
+          MONGO_B64=$(printf '%s' "$MONGO_VARS" | base64 -w 0)
+          echo "::add-mask::$MONGO_B64"
+
+          provisionar() {
+            local VM="$1"
+            local ROLE="$2"
+            local COMMAND="pm04-${ROLE}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+            az vm run-command create \
+              --resource-group "$RESOURCE_GROUP" \
+              --vm-name "$VM" \
+              --name "$COMMAND" \
+              --location brazilsouth \
+              --script "$(cat scripts/pm04-provision.sh)" \
+              --parameters \
+                "arg1=$GITHUB_SHA" \
+                "arg2=$ROLE" \
+                "arg3=$APP_DOMAIN" \
+                "arg4=$DB_IP" \
+              --protected-parameters "arg5=$MONGO_B64" \
+              --timeout-in-seconds 1800 \
+              --async-execution false \
+              --output none
+
+            RESULTADO=$(az vm run-command show \
+              --resource-group "$RESOURCE_GROUP" \
+              --vm-name "$VM" \
+              --name "$COMMAND" \
+              --expand instanceView \
+              --query instanceView -o json)
+
+            echo "$RESULTADO" | jq -e \
+              '.executionState == "Succeeded" and .exitCode == 0' \
+              >/dev/null
+
+            echo "PM04_PROVISION_OK $ROLE"
+          }
+
+          provisionar "$DB_VM" db
+          provisionar "$APP_VM" app
 
       - name: Executar Ansible na VM via Azure Run Command
         shell: bash
         run: |
           RESULTADO=$(az vm run-command invoke \
-            --resource-group rg-tudoapp-projetointegrador-dev \
-            --name vm-tudoapp-projetointegrador-dev-app \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$APP_VM" \
             --command-id RunShellScript \
             --scripts @scripts/pm04-ansible-run-command.sh \
             --parameters "$GITHUB_SHA" "$DEMO_TAG" "$EXTRA_PACKAGE" "$UPDATE_OS" \
             --query 'value[].message' -o tsv)
+
           echo "$RESULTADO"
+
           if [[ "$RESULTADO" != *"PM04_ANSIBLE_OK"* ]]; then
             echo "::error::Nao foi confirmada a manutencao Ansible"
             exit 1
@@ -127,5 +211,6 @@ jobs:
       - name: Verificar ToDo App publica
         shell: bash
         run: |
-          curl -fsS --retry 5 --retry-delay 5 https://20-226-46-100.sslip.io/todos >/dev/null
+          curl -fsS --retry 15 --retry-delay 10 --retry-all-errors "$APP_URL/todos" >/dev/null
+          echo "Aplicacao disponivel em: $APP_URL"
           echo "PM04_INTEGRADO_OK"

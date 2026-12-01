@@ -1,3 +1,4 @@
+
 services:
   backend:
     build:
@@ -27,6 +28,8 @@ services:
     image: caddy:2
     container_name: todo-caddy
     restart: unless-stopped
+    environment:
+      APP_DOMAIN: "${APP_DOMAIN:?APP_DOMAIN required}"
     ports:
       - "80:80"
       - "443:443"

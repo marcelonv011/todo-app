@@ -1,0 +1,30 @@
+---
+- name: Preparar servidor Azure
+  hosts: all
+  connection: local
+  become: true
+  gather_facts: true
+
+  roles:
+    - packages
+    - docker
+
+- name: Configurar MongoDB
+  hosts: db
+  connection: local
+  become: true
+  gather_facts: true
+
+  roles:
+    - mongo_storage
+    - mongo
+    - mongo_backup
+
+- name: Desplegar ToDo App
+  hosts: app
+  connection: local
+  become: true
+  gather_facts: true
+
+  roles:
+    - app_deploy
