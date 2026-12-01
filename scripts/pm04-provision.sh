@@ -46,7 +46,7 @@ unset MONGO_VARS_B64 arg5
 
 cd "$TMP/repo/ansible"
 
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install -r requirements.yml --force
 
 printf '[%s]\nlocalhost ansible_connection=local\n' \
   "$SERVER_ROLE" > "$TMP/inventory.ini"
