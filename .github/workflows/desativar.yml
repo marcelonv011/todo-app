@@ -1,0 +1,73 @@
+name: PM04 - Desativar ambiente apos a feira
+
+# Remove VMs, rede, IPs, NAT e discos de sistema. O resource group e o disco
+# de dados do MongoDB são retirados do estado do Terraform antes do destroy.
+# Assim o destroy não apaga o grupo (o que apagaria o disco de dados na Azure).
+# O grupo e o disco permanecem para validar o último backup e excluir depois.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar:
+        description: "Escrever DESATIVAR para confirmar"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pm04-terraform-apply
+  cancel-in-progress: false
+
+jobs:
+  desativar:
+    if: github.ref == 'refs/heads/main' && inputs.confirmar == 'DESATIVAR'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_TERRAFORM_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_TERRAFORM_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.17.2'
+      - name: Variaveis protegidas
+        env:
+          TFVARS_CONTENT: ${{ secrets.TF_VARS }}
+        run: |
+          test -n "$TFVARS_CONTENT"
+          umask 077
+          printf '%s\n' "$TFVARS_CONTENT" > terraform/terraform.tfvars
+      - name: Iniciar Terraform remoto
+        run: |
+          terraform -chdir=terraform init -input=false -reconfigure \
+            -backend-config="resource_group_name=rg-tudoapp-projetointegrador-state" \
+            -backend-config="storage_account_name=tudoappprojetointegrador" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=todo/dev.terraform.tfstate" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
+      - name: Retirar grupo de recursos e disco de dados do estado (preservados na Azure)
+        run: |
+          terraform -chdir=terraform state rm \
+            azurerm_resource_group.main \
+            azurerm_managed_disk.mongo_data \
+            azurerm_virtual_machine_data_disk_attachment.mongo_data
+      - name: Destruir recursos restantes
+        run: terraform -chdir=terraform destroy -input=false -auto-approve -no-color
+      - name: Registrar encerramento
+        run: |
+          echo "PM04_DESATIVADO. Grupo de recursos e disco MongoDB preservados; remover manualmente apos validar o ultimo backup."

@@ -1,0 +1,85 @@
+name: PM04 - Criar ambiente completo (Terraform + Ansible)
+
+# Cria o ambiente do zero a partir do código: Terraform cria a infraestrutura
+# e o Ansible configura as duas VMs (aplicação e MongoDB) via Run Command.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar:
+        description: "Escrever CRIAR para confirmar"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pm04-terraform-apply
+  cancel-in-progress: false
+
+jobs:
+  criar:
+    if: github.ref == 'refs/heads/main' && inputs.confirmar == 'CRIAR'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_TERRAFORM_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      RG: rg-tudoapp-projetointegrador-dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_TERRAFORM_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.17.2'
+      - name: Variaveis protegidas
+        env:
+          TFVARS_CONTENT: ${{ secrets.TF_VARS }}
+        run: |
+          test -n "$TFVARS_CONTENT"
+          umask 077
+          printf '%s\n' "$TFVARS_CONTENT" > terraform/terraform.tfvars
+      - name: Iniciar Terraform remoto
+        run: |
+          terraform -chdir=terraform init -input=false -reconfigure \
+            -backend-config="resource_group_name=rg-tudoapp-projetointegrador-state" \
+            -backend-config="storage_account_name=tudoappprojetointegrador" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=todo/dev.terraform.tfstate" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
+      - name: Criar infraestrutura
+        run: |
+          terraform -chdir=terraform plan -input=false -no-color -out=criar.bin
+          terraform -chdir=terraform apply -input=false -no-color criar.bin
+      - name: Configurar VM do MongoDB (Ansible)
+        run: |
+          az vm run-command invoke --resource-group "$RG" \
+            --name vm-tudoapp-projetointegrador-dev-db \
+            --command-id RunShellScript \
+            --scripts @scripts/pm04-provision-vm.sh \
+            --parameters db "$GITHUB_SHA" "${{ secrets.ANSIBLE_VAULT_PASSWORD }}" "${{ secrets.ANSIBLE_VAULT_YML_B64 }}" \
+            --query 'value[].message' -o tsv | tee /tmp/db.log
+          grep -q "PM04_PROVISION_OK db" /tmp/db.log
+      - name: Configurar VM da aplicacao (Ansible + Docker)
+        run: |
+          az vm run-command invoke --resource-group "$RG" \
+            --name vm-tudoapp-projetointegrador-dev-app \
+            --command-id RunShellScript \
+            --scripts @scripts/pm04-provision-vm.sh \
+            --parameters app "$GITHUB_SHA" "${{ secrets.ANSIBLE_VAULT_PASSWORD }}" "${{ secrets.ANSIBLE_VAULT_YML_B64 }}" \
+            --query 'value[].message' -o tsv | tee /tmp/app.log
+          grep -q "PM04_PROVISION_OK app" /tmp/app.log
+      - name: Verificar ToDo App publica
+        run: curl -fsS --retry 10 --retry-delay 10 https://20-226-46-100.sslip.io/todos >/dev/null && echo "PM04_CRIACAO_OK"

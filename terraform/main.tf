@@ -1,6 +1,7 @@
 locals {
   prefix         = "${var.project}-${var.environment}"
   app_private_ip = "10.42.1.4"
+  db_private_ip  = "10.42.2.4"
   tags = {
     project     = var.project
     environment = var.environment
@@ -209,7 +210,8 @@ resource "azurerm_network_interface" "db" {
   ip_configuration {
     name                          = "primary"
     subnet_id                     = azurerm_subnet.db.id
-    private_ip_address_allocation = "Dynamic"
+    private_ip_address_allocation = "Static"
+    private_ip_address            = local.db_private_ip
   }
 }
 

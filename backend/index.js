@@ -15,15 +15,11 @@ if (!mongoUri) {
   process.exit(1);
 }
 
-mongoose.connect(mongoUri)
-  .then(() => console.log('Conectado ao MongoDB'))
-  .catch((err) => {
-    console.error('Erro ao conectar ao MongoDB:', err);
-    process.exit(1);
-  });
+// Origem pública da aplicação (o Nginx/Caddy encaminha /todos no mesmo domínio)
+const allowedOrigin = process.env.ALLOWED_ORIGIN || 'https://20-226-46-100.sslip.io';
 
-// Middleware para habilitar CORS e processar JSON
-app.use(cors());
+// Middleware para habilitar CORS restrito e processar JSON
+app.use(cors({ origin: allowedOrigin }));
 app.use(bodyParser.json());
 
 // Definindo o modelo de Tarefa (To-do)
@@ -99,7 +95,24 @@ app.delete('/todos/:id', async (req, res) => {
   }
 });
 
-// Iniciando o servidor na porta 5000
-app.listen(port, () => {
-  console.log(`Servidor rodando na porta ${port}`);
+// Verificação de saúde: confirma que a API responde e que a conexão com o MongoDB está ativa
+app.get('/health', (req, res) => {
+  const connected = mongoose.connection.readyState === 1;
+  res.status(connected ? 200 : 503).json({
+    status: connected ? 'ok' : 'degraded',
+    database: connected ? 'connected' : 'disconnected',
+  });
 });
+
+// Inicia a API somente depois de conectar ao MongoDB (sem corrida de prontidão)
+mongoose.connect(mongoUri)
+  .then(() => {
+    console.log('Conectado ao MongoDB');
+    app.listen(port, () => {
+      console.log(`Servidor rodando na porta ${port}`);
+    });
+  })
+  .catch((err) => {
+    console.error('Erro ao conectar ao MongoDB:', err);
+    process.exit(1);
+  });

@@ -16,6 +16,9 @@ services:
       context: ./backend  # Diretório do backend
     ports:
       - "5000:5000"  # Expõe a porta 5000 do contêiner para a porta 5000 do host
+    environment:
+      # Usuário e senha vêm do .env (use apenas letras e números na senha, ou codifique-a em URL)
+      - MONGODB_URI=mongodb://${MONGO_ROOT_USERNAME:?definir no .env}:${MONGO_ROOT_PASSWORD:?definir no .env}@mongo:27017/todo-app?authSource=admin
     networks:
       - todo-net
     depends_on:
@@ -30,8 +33,8 @@ services:
     networks:
       - todo-net
     environment:
-      - MONGO_INITDB_ROOT_USERNAME=root
-      - MONGO_INITDB_ROOT_PASSWORD=rootpassword
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_ROOT_USERNAME:?definir no .env}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_ROOT_PASSWORD:?definir no .env}
       - MONGO_INITDB_DATABASE=todo-app
 
 

@@ -1,0 +1,6 @@
+# Copie para vault.yml e cifre com: ansible-vault encrypt vault.yml
+# O arquivo real NÃO vai ao Git (ver .gitignore).
+mongo_root_username: root
+mongo_root_password: "troque-esta-senha"
+mongo_app_username: todo_app
+mongo_app_password: "troque-esta-senha-app"

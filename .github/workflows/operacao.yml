@@ -1,0 +1,48 @@
+name: PM04 - Operacao da aplicacao
+
+on:
+  workflow_dispatch:
+    inputs:
+      acao:
+        description: "Rotina: health, restart ou logs"
+        type: choice
+        options: [health, restart, logs]
+        default: health
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pm04-terraform-apply
+  cancel-in-progress: false
+
+jobs:
+  operar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Baixar arquivos
+        uses: actions/checkout@v4
+
+      - name: Azure login com OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_TERRAFORM_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Executar rotina na VM de aplicação
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          RESULTADO=$(az vm run-command invoke \
+            --resource-group rg-tudoapp-projetointegrador-dev \
+            --name vm-tudoapp-projetointegrador-dev-app \
+            --command-id RunShellScript \
+            --scripts @scripts/pm04-ops.sh \
+            --parameters "${{ inputs.acao }}" \
+            --query 'value[].message' -o tsv)
+          echo "$RESULTADO"
